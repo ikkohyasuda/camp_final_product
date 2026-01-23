@@ -1,6 +1,5 @@
-# cli_app.py
-# お薬の安全チェック（CLI / CSVルール読込版）
-# 方針：診断しない・中止/変更を促さない・相談用メモを作る
+# core.py
+# 共通ロジック：rules.csv 読み込み / マッチ / 症状チェック / メッセージ生成
 
 from dataclasses import dataclass
 from typing import List, Dict
@@ -12,22 +11,18 @@ from pathlib import Path
 class CategoryRule:
     category: str
     effect_name: str
-    keywords: List[str]   # 部分一致のキーワード
-    symptoms: List[str]   # y/nで確認する項目
-
-
-RULES_CSV = "rules.csv"  # 同じフォルダに置く想定
+    keywords: List[str]
+    symptoms: List[str]
 
 
 def die(msg: str) -> None:
-    """初心者向け：わかりやすく終了する"""
     raise SystemExit(f"\n[ERROR] {msg}\n")
 
 
-def load_rules(csv_path: str) -> List[CategoryRule]:
+def load_rules(csv_path: str = "rules.csv") -> List[CategoryRule]:
     path = Path(csv_path)
     if not path.exists():
-        die(f"{csv_path} が見つかりません。cli_app.py と同じフォルダに置いてください。")
+        die(f"{csv_path} が見つかりません。{Path.cwd()} を確認してください。")
 
     rules: List[CategoryRule] = []
     with path.open("r", encoding="utf-8-sig", newline="") as f:
@@ -46,7 +41,9 @@ def load_rules(csv_path: str) -> List[CategoryRule]:
             symptoms_raw = (row.get("symptoms") or "").strip()
 
             if not category or not effect_name or not keywords_raw or not symptoms_raw:
-                die(f"rules.csv の {i}行目に空欄があります。category/effect_name/keywords/symptoms を確認してください。")
+                die(
+                    f"rules.csv の {i}行目に空欄があります。category/effect_name/keywords/symptoms を確認してください。"
+                )
 
             keywords = [k.strip() for k in keywords_raw.split("|") if k.strip()]
             symptoms = [s.strip() for s in symptoms_raw.split("|") if s.strip()]
@@ -56,7 +53,9 @@ def load_rules(csv_path: str) -> List[CategoryRule]:
             if not symptoms:
                 die(f"rules.csv の {i}行目: symptoms が空です。")
 
-            rules.append(CategoryRule(category=category, effect_name=effect_name, keywords=keywords, symptoms=symptoms))
+            rules.append(
+                CategoryRule(category=category, effect_name=effect_name, keywords=keywords, symptoms=symptoms)
+            )
 
     return rules
 
@@ -64,22 +63,30 @@ def load_rules(csv_path: str) -> List[CategoryRule]:
 def input_multiline(prompt: str) -> List[str]:
     print(prompt)
     print("（複数ある場合は改行で入力。空行で終了）")
-    drugs: List[str] = []
+    items: List[str] = []
     while True:
         line = input("> ").strip()
         if line == "":
             break
-        drugs.append(line)
-    return drugs
+        items.append(line)
+    return items
 
 
-def match_rules(drugs: List[str], rules: List[CategoryRule]) -> List[CategoryRule]:
+def match_rules_by_drugs(drugs: List[str], rules: List[CategoryRule]) -> List[CategoryRule]:
     hits: List[CategoryRule] = []
     for rule in rules:
         for d in drugs:
             if any(k in d for k in rule.keywords):
                 hits.append(rule)
                 break
+    return hits
+
+
+def match_rules_by_text(text: str, rules: List[CategoryRule]) -> List[CategoryRule]:
+    hits: List[CategoryRule] = []
+    for rule in rules:
+        if any(k in text for k in rule.keywords):
+            hits.append(rule)
     return hits
 
 
@@ -90,22 +97,17 @@ def ask_symptoms(rule: CategoryRule) -> Dict[str, bool]:
         while True:
             ans = input(f"- {s} はありますか？ (y/n): ").strip().lower()
             if ans in ("y", "n"):
-                answers[s] = (ans == "y")
+                answers[s] = ans == "y"
                 break
             print("y か n で入力してください。")
     return answers
 
 
 def _format_effect(rule: CategoryRule) -> str:
-    """
-    effect_name の中に category が含まれている場合は重複しやすいので、
-    追加のカテゴリ表記を省くための判定用。
-    """
     effect = rule.effect_name.strip()
     cat = rule.category.strip()
-    # 例：category="出血", effect_name="出血（あざ・鼻血など）" → すでに含まれる
     if cat and cat in effect:
-        return effect  # 追加タグなしで十分
+        return effect
     return effect
 
 
@@ -124,79 +126,39 @@ def build_messages_grouped(
     for r in rules:
         ans = symptom_results.get(r.category, {})
         positives = [sym for sym, ok in ans.items() if ok]
-
-        # 症状チェックで y が一つもなければスキップ
         if not positives:
             continue
 
         matched_drugs = [d for d in drugs if any(k in d for k in r.keywords)]
         if not matched_drugs:
-            continue
+            matched_drugs = drugs
 
         drug_list = "、".join(matched_drugs)
         effect = _format_effect(r)
-
-        # effect_name にカテゴリ名が含まれない場合だけ補足（重複回避）
         cat_tag = "" if (r.category in effect) else f"（注意カテゴリ：{r.category}）"
-
-        # y になった症状を一言で添える（コミュニケーション補助）
-        checked_tag = f"（チェック：{'、'.join(positives)}）" if positives else ""
+        checked_tag = f"（お困りの症状：{'、'.join(positives)}）"
 
         msg = (
             f"メッセージ：{drug_list}を服用している方では、"
             f"{effect}が起こることがあります{cat_tag}{checked_tag}。"
             "気になる症状がある場合は、このメッセージを医師・薬剤師に見せてご相談ください。"
-            "なお、症状が薬の副作用かどうかの最終判断は医師が行います。"
+            "なお、これらの症状が薬の副作用かどうかの最終判断は医師が行います。"
         )
         messages.append(msg)
 
     return messages
 
 
-def main() -> None:
-    print("===================================")
-    print(" お薬の安全チェック（CLI / CSV版）")
-    print("===================================")
-    print("※このツールは診断や処方変更を行いません。")
-    print("　症状を整理し、相談のきっかけを作るためのものです。\n")
+def extract_drug_names_from_text(text: str, hits) -> list[str]:
+    """
+    OCR全文とヒットしたルールから、実際に出現した薬剤名を抽出する
+    ※ r.keywords は list[str] 前提
+    """
+    found = set()
 
-    rules = load_rules(RULES_CSV)
-
-    drugs = input_multiline("1) 現在服用しているお薬を入力してください")
-    if not drugs:
-        print("お薬が入力されていません。終了します。")
-        return
-
-    hits = match_rules(drugs, rules)
-
-    if not hits:
-        print("\n注意カテゴリに該当しそうなお薬は見つかりませんでした。")
-        print("気になる症状があれば、医師・薬剤師にご相談ください。")
-        return
-
-    print("\n2) 該当する可能性のある注意カテゴリ")
     for r in hits:
-        print(f"- {r.category}")
+        for kw in r.keywords:
+            if kw and kw in text:
+                found.add(kw)
 
-    # カテゴリごとの症状チェック結果を保存
-    symptom_results: Dict[str, Dict[str, bool]] = {}
-    for r in hits:
-        symptom_results[r.category] = ask_symptoms(r)
-
-    print("\n===================================")
-    print(" 相談用メッセージ（症状が y のカテゴリのみ）")
-    print("===================================")
-
-    messages = build_messages_grouped(drugs, hits, symptom_results)
-    if not messages:
-        print("症状チェックで『y』が選ばれたカテゴリはありませんでした。")
-        print("気になる症状があれば、医師・薬剤師にご相談ください。")
-        return
-
-    for m in messages:
-        print("-" * 60)
-        print(m)
-
-
-if __name__ == "__main__":
-    main()
+    return list(found)

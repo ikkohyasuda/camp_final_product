@@ -1,23 +1,41 @@
-# Medication Safety Check (CLI) - CSV rules (v3)
+# Medication Safety Check (CLI) - manual input & OCR (shared rules.csv)
 
-## What this is
-Python初心者向けのCLIアプリです。
-- 診断しません
-- 中止/変更を勧めません
-- 症状を整理し、医師・薬剤師に相談するための「メモ」を作ります
+このフォルダには「手入力版」と「OCR版」の2つのCLIを入れています。
+どちらも同じ `rules.csv` を参照します（編集は rules.csv だけでOK）。
 
 ## Files
-- cli_app.py : 実行ファイル
-- rules.csv  : ルール（編集するのは基本ここだけ）
+- cli_manual.py : 薬剤名を手入力する版
+- cli_ocr.py    : 画像をOCRして文字列から薬剤名キーワードを拾う版（まずは全文部分一致）
+- core.py       : 共通ロジック（rules.csvの読み込み、症状チェック、メッセージ生成）
+- ocr_utils.py  : OCR処理（Tesseract + pytesseract）
+- rules.csv     : ルールデータ（共通）
+- requirements_ocr.txt : OCR版で追加インストールが必要なもの
 
-## Run
+## Run (manual)
 ```bash
-python3 cli_app.py
+python3 cli_manual.py
 ```
 
-## v3 changes
-- 「症状チェックで y が1つでもあったカテゴリ」だけ、相談用メッセージを出します
-- メッセージ内のカテゴリ表記の重複を避けます（例：出血（あざ・鼻血など）（出血）にならない）
+## Run (OCR)
+OCR版は追加インストールが必要です。
 
-## v4 change
-- 相談用メッセージに、チェックで y になった症状を追記します（例：チェック：鼻血、あざが増えた）
+1) MacにTesseract（Homebrew）
+```bash
+brew install tesseract
+# 日本語が入っているか確認
+tesseract --list-langs
+```
+
+2) Pythonライブラリ
+```bash
+pip install -r requirements_ocr.txt
+```
+
+3) 実行
+```bash
+python3 cli_ocr.py
+```
+
+## How OCR matching works (MVP)
+- OCRで抽出した全文テキストを使い、rules.csvのkeywordsを「部分一致」で照合します。
+- 次の段階で「薬名っぽい行だけ抽出」に改善できます。
